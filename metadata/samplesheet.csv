@@ -1,0 +1,10 @@
+sample,fastq_1,fastq_2,strandedness
+S1_parental_control_rep1,../data/rnaseq/fastq/S1_UACC62_parental__WolfgangLink_RNA_Seq_Directional_S20_L003_R1_001.fastq.gz,,auto
+S2_clone28_KO_rep1,../data/rnaseq/fastq/S2_UACC62_clone28__WolfgangLink_RNA_Seq_Directional_S21_L003_R1_001.fastq.gz,,auto
+S3_clone31_KO_rep1,../data/rnaseq/fastq/S3_UACC62_clone31__WolfgangLink_RNA_Seq_Directional_S22_L003_R1_001.fastq.gz,,auto
+S4_parental_control_rep2,../data/rnaseq/fastq/S4_UACC62_parental__WolfgangLink_RNA_Seq_Directional_S23_L003_R1_001.fastq.gz,,auto
+S5_clone28_KO_rep2,../data/rnaseq/fastq/S5_UACC62_clone28__WolfgangLink_RNA_Seq_Directional_S24_L003_R1_001.fastq.gz,,auto
+S6_clone31_KO_rep2,../data/rnaseq/fastq/S6_UACC62_clone31__WolfgangLink_RNA_Seq_Directional_S25_L003_R1_001.fastq.gz,,auto
+S7_parental_control_rep3,../data/rnaseq/fastq/S7_UACC62_parental__WolfgangLink_RNA_Seq_Directional_S26_L003_R1_001.fastq.gz,,auto
+S8_clone28_KO_rep3,../data/rnaseq/fastq/S8_UACC62_clone28__WolfgangLink_RNA_Seq_Directional_S27_L003_R1_001.fastq.gz,,auto
+S9_clone31_KO_rep3,../data/rnaseq/fastq/S9_UACC62_clone31__WolfgangLink_RNA_Seq_Directional_S28_L003_R1_001.fastq.gz,,auto

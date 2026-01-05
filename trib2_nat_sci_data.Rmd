@@ -1,0 +1,455 @@
+---
+title: 'Nature Scietific Data Descriptor | TRIB2 Knock-Out in Melanoma Cells'
+author: 'Isabel Duarte, Bibiana Ferreira, Wolfgang Link'
+date: '`r Sys.Date()`'
+output:
+  html_document:
+    toc: true
+    toc_depth: 4
+    code_folding: hide
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = '#>',
+  message = FALSE,
+  warning = FALSE,
+  out.width = '100%',
+  fig.width = 10,
+  fig.height = 6
+)
+
+```
+
+## Setup
+
+This repository contains code to reproduce the analyses reported in the accompanying data descriptor manuscript. Gene expression data were generated from raw RNA-seq reads using the `nf-core/rnaseq` pipeline.
+
+Two alternative workflows are supported:
+
+* **A. Reprocess the raw RNA-seq reads using `nf-core/rnaseq`** (full reproducibility from FASTQ files).
+* **B. Analyse the processed gene expression data reported in the manuscript** (recommended for most users).
+
+### Requirements
+
+### A. Reprocessing raw RNA-seq reads with `nf-core/rnaseq`
+
+Use this option if you wish to reproduce the full processing workflow starting from the raw sequencing data.
+
+1. Install [Nextflow](https://www.nextflow.io/) and the [`nf-core/rnaseq`](https://nf-co.re/rnaseq) pipeline, following the official nf-core installation guidelines.
+
+2. Download the FASTQ files from the BioStudies ArrayExpress repository
+   [E-MTAB-16439](https://www.ebi.ac.uk/biostudies/arrayexpress/studies/E-MTAB-16439)
+   and place them in a `data/` directory within the project root.
+
+3. Download a human reference genome assembly and the corresponding annotation file (GTF) of your choice, and place them in a `genomes/` directory within the project root.
+
+4. Edit the scripts `run_nf-core_rnaseq_pipeline.sh` and `samplesheet.sh` to match your local filesystem layout and reference genome choices, then execute the pipeline from the project root directory.
+
+### B. Analysing the processed gene expression data (recommended)
+
+Use this option if you wish to reproduce the analyses and figures reported in the manuscript without reprocessing the raw reads.
+
+1. Install R (≥ 4.0) and RStudio (optional but recommended).
+
+2. Download the processed gene expression files `salmon.merged.gene_tpm.tsv` and `salmon.merged.gene_counts.tsv` from the BioStudies ArrayExpress repository
+   [E-MTAB-16439](https://www.ebi.ac.uk/biostudies/arrayexpress/studies/E-MTAB-16439)
+   and place them in the `data/` directory within the project root.
+
+3. Open and run the R Markdown file `trib2_nat_sci_data.Rmd`, updating file paths if necessary to match your local filesystem.
+
+
+## Exploratory data analysis
+
+
+```{r load_data}
+
+# Other packages
+library(here)
+library(readr)
+library(tidyverse)
+library(DESeq2)
+library(purrr)
+library(plotly)
+library(RColorBrewer)
+library(pheatmap)
+library(patchwork)
+
+#------------------------------------------------------------------------------
+# Load and format data objects
+#------------------------------------------------------------------------------
+
+
+  # Expression data
+  gene_exprs_txi <- list()
+  
+  # TPMs
+  gene_exprs_txi$gene_tpm <- read_delim(here("data/salmon.merged.gene_tpm.tsv"), delim = "\t")
+
+  # Raw counts
+  gene_exprs_txi$gene_counts <- read_delim(here("data/salmon.merged.gene_counts.tsv"), delim = "\t")
+  
+  # Samples metadata
+  samples <- read_delim(here("metadata/samples.txt"), delim = "\t")
+
+
+    
+#### --------------------------------- FUNCTION ---------------------------------#### 
+
+  ## Function to create a single tibble, with expression in counts and TPMs, annotated with samples info
+    get_tpm_and_counts <- function() {
+      
+    ## Expression data normalized (TPMs)
+      tpm <-
+        dplyr::as_tibble(gene_exprs_txi$gene_tpm)  |>
+        tidyr::pivot_longer(
+          names_to = "sample_id",
+          values_to = "tpm",
+          cols = !(starts_with("gene"))
+        ) |>
+        dplyr::left_join(samples[c("clone", "condition", "replicate", "sample_id", "treatment")], by = "sample_id")
+    
+    ## Expression raw counts
+    counts <-
+        dplyr::as_tibble(gene_exprs_txi$gene_counts)  |>
+        tidyr::pivot_longer(
+          names_to = "sample_id",
+          values_to = "counts",
+          cols = !(starts_with("gene"))
+        ) |>
+        dplyr::left_join(samples[c("clone", "condition", "replicate", "sample_id", "treatment")], by = "sample_id")
+    
+    ## Join counts and TPMs
+    counts_tpm <- dplyr::full_join(
+      counts,
+      tpm,
+      by = c(
+        "gene_id",
+        "gene_name",
+        "sample_id",
+        "clone",
+        "condition",
+        "replicate",
+        "treatment"
+      )
+    ) |>
+      dplyr::mutate(
+        sample_id = factor(
+          sample_id,
+          levels = c(
+            "S1_parental_control_rep1",
+            "S4_parental_control_rep2",
+            "S7_parental_control_rep3",
+            "S2_clone28_KO_rep1",
+            "S5_clone28_KO_rep2",
+            "S8_clone28_KO_rep3",
+            "S3_clone31_KO_rep1",
+            "S6_clone31_KO_rep2",
+            "S9_clone31_KO_rep3"
+          )
+        ),
+        clone = factor(clone, levels = c("parental", "clone28", "clone31")),
+        condition = factor(condition, levels = c("control", "KO")),
+        replicate = factor(replicate, levels = c("rep1", "rep2", "rep3")),
+        treatment = factor(treatment, levels = c("control", "KO_cl28", "KO_cl31"))
+      ) |>
+      dplyr::relocate(c(counts, tpm), .after = dplyr::last_col())
+      
+    
+    ## Return the merged tibble
+    return(counts_tpm)
+  }
+
+#---------------------------------------- END FUNCTION ---------------------------------------- 
+
+
+## Get TPMs, Counts, and Experimental variables in a single table
+  exprs_counts_tpm <- get_tpm_and_counts()
+
+    
+#------------------------------------------------------------------------------
+# Get the rlog transformed counts to use with PCA and hierarchical clustering
+#------------------------------------------------------------------------------
+
+# Regularized log transformation for different analysis (clustering, heatmaps, etc)
+# This step is slow, so it is best to compute it beforehand
+
+# Format as matrix (required by DESeq2)
+mat <- as.matrix(gene_exprs_txi$gene_counts[, -(1:2)])
+row.names(mat) <- gene_exprs_txi$gene_counts$gene_id
+
+counts_rld <- DESeq2::rlogTransformation(round(mat))
+    
+
+#------------------------------------------------------------------------------
+# My color palette based on RColorBrewer Paired with 8 colors
+#------------------------------------------------------------------------------
+  # Look at the color hex codes
+  RColorBrewer::brewer.pal(8, "Paired") 
+  # Reorder the colors
+  my_color_palette <- c("#1F78B4", "#33A02C", "#E31A1C", "#FF7F00",
+                        "#A6CEE3", "#B2DF8A", "#FB9A99", "#FDBF6F" 
+                        )
+  my_color_palette2 <- c("#91C8E4", "#72BF78", "#FF7F00", "#FF90BB", "#CB9DF0", "#CA7842",
+                         "#578FCA", "#B2DF8A", "#FFBB70", "#FF6868", "#9195F6", "#CBA35C"  
+                        )
+
+
+```
+
+
+## TRIB2 gene expression
+
+Here we take a quick look at TRIB2 expression (TPMs) across all samples,
+colored by experimental condition. This allows the validation of the experimental design.
+
+
+```{r exprs}
+
+#
+## Total number of genes measured (unique gene ids)
+#
+exprs_counts_tpm |> 
+  dplyr::filter(tpm > 0) |>
+  dplyr::pull(gene_id) |>
+  unique() |>
+  length()
+
+
+## Visualize TRIB2 expression
+(trib2_boxplot <-
+  exprs_counts_tpm |>
+    filter(gene_name == 'TRIB2') |>
+    ggplot(aes(x=sample_id, y=tpm)) +
+    geom_col(aes(fill = treatment), alpha = 0.75) +
+    theme(axis.text.x = element_text(angle = 45, vjust = 0.9, hjust=1, size=8),
+          legend.position = 'none') +
+    scale_fill_manual(values=my_color_palette2) +
+    labs(title='TRIB2 expression')
+)
+
+
+```
+
+
+## PCA Analysis
+
+Confirm that the experimental conditions are the major sources of variation.
+
+```{r pca, fig.width=10, fig.height=5}
+
+# PCA calculation using the Regularized log transformed counts (variance stabilizing method))
+pca_rld <- prcomp(t(counts_rld)) 
+
+
+# Extract the components
+components <- pca_rld[["x"]]
+components <- as_tibble(components, rownames = "sample_id")
+
+# Add sample annotations to components
+components_annot <- dplyr::left_join(components,
+                                     as.data.frame(samples), 
+                                     by = "sample_id")
+
+# Calculate the % variance per component
+pca_percent_var <- round(pca_rld$sdev^2/sum(pca_rld$sdev^2)*100)
+
+
+# Plotting PCAs
+
+  #
+  # 2D PCA | Color by treatment
+  #
+  pca_treatment <-
+    ggplot(components_annot, aes(x = PC1, y = PC2, fill = treatment)) +
+    geom_point(shape = 21, size = 5, alpha = 0.8, color = "grey30") +
+    labs(
+      title = "PCA | Colored by treatment",
+      x = paste0("PC1 (", pca_percent_var[1], "% variance)"),
+      y = paste0("PC2 (", pca_percent_var[2], "% variance)")) +
+    scale_fill_manual(values=my_color_palette2) +
+    theme_gray()
+    
+  
+  #
+  # 2D PCA | Color by replicate
+  #
+  pca_replicate <-
+    ggplot(components_annot, aes(x = PC1, y = PC2, fill = replicate)) +
+    geom_point(shape = 21, size = 5, alpha = 0.8, color = "grey30") +
+    labs(
+      title = "PCA | Colored by replicate",
+      x = paste0("PC1 (", pca_percent_var[1], "% variance)"),
+      y = paste0("PC2 (", pca_percent_var[2], "% variance)")) +
+    scale_fill_manual(values=c("magenta", "gold", "blue")) +
+    theme_grey()
+    
+  
+  # Print PCA plots
+  pca_treatment
+  pca_replicate
+
+
+
+#
+# 3D PCA | Using plotly
+#
+pca3_title = paste0('Total Explained Variance = ', 
+                    (summary(pca_rld)$importance['Cumulative Proportion',3]*100), 
+                    '%')
+
+pca3_plot <-
+  plot_ly(
+    components_annot,
+    x = ~ PC1,
+    y = ~ PC2,
+    z = ~ PC3,
+    color = ~ components_annot$treatment,
+    colors = c("#91C8E4", "#72BF78", "#FF7F00"),
+    symbol = ~ components_annot$treatment,
+    symbols = c('x', 'square', 'circle'),
+    alpha = 1,
+    showlegend=TRUE) |> 
+  add_markers(marker=list(size = 5),
+              showlegend=TRUE)
+
+# Create the plot layout
+pca3_plot <- pca3_plot %>%
+  layout(
+    title = pca3_title,
+    scene = list(bgcolor = "#ffffff"),
+    legend = list(itemsizing = "constant"),
+    annotations = list(
+      list(
+        x = 0.54,
+        y = 1.03,
+        showarrow = FALSE,
+        xref = 'paper',
+        yref = 'paper',
+        xanchor = 'center',
+        yanchor = 'top',
+        font = list(size = 12)
+      )
+    )
+  )
+
+# Print 3D PCA plot
+pca3_plot
+
+```
+
+
+## Sample Quality Control | Hierarchical clustering of the Correlation Matrix
+
+```{r hcluster}
+### Compute pairwise correlation values using the rlog counts matrix
+rld_cor <- cor(counts_rld)
+
+### Plot heatmap using the correlation matrix
+
+(heatmap_corr <- 
+    pheatmap::pheatmap(rld_cor,
+                       fontsize = 8,
+                       color = colorRampPalette(c("gold", "white", "steelblue1"))(20),
+                       clustering_distance_rows = "euclidean",
+                       clustering_distance_cols = "euclidean", 
+                       clustering_method = "complete")
+)
+
+```
+
+## RNA-seq reads distribution and normalisation
+
+Check that the normalization of the raw counts has been successful.
+
+```{r distrib_and_normaliz}
+
+# Boxplot
+
+ (counts_boxplot <- 
+     exprs_counts_tpm |>
+     filter(tpm > 0) |>
+     ggplot(aes(x = sample_id, y = log2(tpm))) +
+     geom_boxplot(aes(fill = treatment), alpha = 0.75) +
+     theme(axis.text.x = element_text(angle = 45, vjust = 0.9, hjust = 1, size = 9),
+           legend.position = "none") +
+    scale_fill_manual(values=my_color_palette2)
+ )
+
+(tpm_boxplot <-
+    exprs_counts_tpm |>
+     filter(counts > 0) |>
+    ggplot(aes(x = sample_id, y = log2(counts))) +
+    geom_boxplot(aes(fill = treatment), alpha = 0.75) +
+    theme(axis.text.x = element_text(angle = 45, vjust = 0.9, hjust = 1, size = 9),
+          legend.position = "none") +
+    scale_fill_manual(values=my_color_palette2)
+)
+
+
+# # Violin plot
+# (exprs_counts_tpm |>
+#     filter(counts > 0) |>
+#     ggplot(aes(x = sample_id, y = log2(counts))) +
+#     geom_violin(aes(fill = treatment)) +
+#     theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1, size = 9),
+#           legend.position = "none") +
+#   scale_fill_manual(values=my_color_palette2)
+# ) / 
+#   (exprs_counts_tpm |>
+#      filter(tpm > 0) |>
+#      ggplot(aes(x = sample_id, y = log2(tpm))) +
+#      geom_violin(aes(fill = treatment)) +
+#      theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1, size = 9),
+#            legend.position = "none") +
+#   scale_fill_manual(values=my_color_palette2)
+#    )
+
+
+# Density plot
+(counts_density <- 
+  exprs_counts_tpm |>
+     filter(counts > 0) |>
+     ggplot(aes(x = log2(counts))) +
+     geom_density(aes(fill = treatment), alpha = 0.5) +
+    theme(legend.position = "right") +
+    scale_fill_manual(values=my_color_palette2)
+) 
+
+(tpm_density <- 
+    exprs_counts_tpm |>
+     filter(tpm > 0) |>
+     ggplot(aes(x = log2(tpm))) +
+     geom_density(aes(fill = treatment), alpha=0.5) +
+    theme(legend.position = "right") +
+    scale_fill_manual(values=my_color_palette2)
+)
+
+
+  
+# # Ridge plot
+# (exprs_counts_tpm |>
+#     filter(counts > 0) |>
+#     ggplot(aes(x = log2(counts), y = sample_id, 
+#                fill = treatment)) +
+#     ggridges::geom_density_ridges(alpha = 0.5) +
+#     # theme_minimal() +
+#     theme(axis.text.y = element_text(size = 6)) +
+#     theme(legend.position = "none") +
+#   scale_fill_manual(values=my_color_palette2)
+# ) /
+#   (exprs_counts_tpm |>
+#      filter(tpm > 0) |>
+#      ggplot(aes(x = log2(tpm), y = sample_id, 
+#                 fill = treatment)) +
+#      ggridges::geom_density_ridges(alpha=0.5) +
+#      # theme_minimal() +
+#      theme(axis.text.y = element_text(size = 6)) +
+#      theme(legend.position = "none")
+#    + scale_fill_manual(values=my_color_palette2)
+#   )
+
+
+```
+
