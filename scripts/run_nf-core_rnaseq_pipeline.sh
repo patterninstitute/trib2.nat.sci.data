@@ -3,8 +3,8 @@
 # Start screen to keep job safe
 screen -S rnaseq
 
-# Move to the folder where the pipeline will be run
-cd /pearl/projects/trib2_bibiwolf/rnaseq_workflow
+# Move to the folder where the pipeline will be run (change the path here)
+cd /your/projects/folder/
 
 # Activate the conda enviroment where Nextflow and nf-core are installed
 conda activate env_nf
